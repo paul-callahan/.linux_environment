@@ -17,10 +17,15 @@ if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) != true ]]; then
 fi
 
 remote=origin
-if ! git remote get-url "$remote" >/dev/null 2>&1; then
+if ! remote_url=$(git remote get-url "$remote" 2>/dev/null); then
     printf 'Remote %s is not configured.\n' "$remote" >&2
     exit 1
 fi
+
+case $remote_url in
+    git@gitlab.com:*|ssh://git@gitlab.com/*|https://gitlab.com/*) gitlab_remote=1 ;;
+    *) gitlab_remote=0 ;;
+esac
 
 git fetch --prune "$remote"
 
@@ -32,6 +37,7 @@ if ! git show-ref --verify --quiet "$default_ref"; then
     printf 'Remote default branch %s is unavailable.\n' "$default_ref" >&2
     exit 1
 fi
+default_branch=${default_ref#refs/remotes/$remote/}
 
 current_branch=$(git symbolic-ref -q --short HEAD || true)
 branch_records=$(git for-each-ref --format='%(refname)%09%(upstream:remotename)%09%(upstream:track)' refs/heads)
@@ -46,22 +52,45 @@ while IFS=$'\t' read -r ref upstream_remote upstream_state; do
         continue
     fi
 
+    merged=0
     if git merge-base --is-ancestor "$ref" "$default_ref"; then
-        found=1
-        if (( dry_run )); then
-            printf 'Would delete %s\n' "$branch"
-        else
-            git branch -D -- "$branch"
-        fi
+        merged=1
     else
         status=$?
         if (( status != 1 )); then
             exit "$status"
         fi
-        printf 'Keeping %s: not merged into %s.\n' "$branch" "$default_ref"
+    fi
+
+    if (( ! merged && gitlab_remote )); then
+        if ! command -v glab >/dev/null 2>&1; then
+            printf 'glab is required to verify squash merges on GitLab.\n' >&2
+            exit 1
+        fi
+        branch_tip=$(git rev-parse "$ref")
+        if matched_mrs=$(glab mr list --merged --source-branch "$branch" --target-branch "$default_branch" --per-page 100 --output json --jq ".[] | select(.sha == \"$branch_tip\") | .iid"); then
+            if [[ -n $matched_mrs ]]; then
+                merged=1
+            fi
+        else
+            printf 'Keeping %s: GitLab merge request lookup failed.\n' "$branch" >&2
+            exit 1
+        fi
+    fi
+
+    if (( ! merged )); then
+        printf 'Keeping %s: not verified as merged into %s.\n' "$branch" "$default_ref"
+        continue
+    fi
+
+    found=1
+    if (( dry_run )); then
+        printf 'Would delete %s\n' "$branch"
+    else
+        git branch -D -- "$branch"
     fi
 done <<< "$branch_records"
 
 if (( ! found )); then
-    printf 'No merged branches with deleted %s upstreams found.\n' "$remote"
+    printf 'No verified merged branches with deleted %s upstreams found.\n' "$remote"
 fi
