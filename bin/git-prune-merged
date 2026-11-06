@@ -45,13 +45,55 @@ if ! git show-ref --verify --quiet "$default_ref"; then
     exit 1
 fi
 
+gitlab_merge_contains_tip() {
+    local branch=$1 tip=$2 mr_records iid mr_sha commits status
+
+    mr_records=$(glab mr list --merged --source-branch "$branch" --target-branch "$default_branch" --per-page 100 --output json --jq '.[] | [.iid, .sha] | @tsv') || return 2
+
+    while IFS=$'\t' read -r iid mr_sha; do
+        [[ -n $iid ]] || continue
+        if [[ $mr_sha == "$tip" ]]; then
+            return 0
+        fi
+
+        if ! command -v jq >/dev/null 2>&1; then
+            printf 'jq is required to check commits in GitLab merge requests.\n' >&2
+            return 2
+        fi
+        commits=$(glab api "projects/:id/merge_requests/$iid/commits" --paginate --output ndjson) || return 2
+        if jq -s -e --arg sha "$tip" 'any(.[]; .id == $sha)' <<< "$commits" >/dev/null; then
+            return 0
+        else
+            status=$?
+            if (( status != 1 )); then
+                return 2
+            fi
+        fi
+    done <<< "$mr_records"
+
+    return 1
+}
+
 current_branch=$(git symbolic-ref -q --short HEAD || true)
-branch_records=$(git for-each-ref --format='%(refname)%09%(upstream:remotename)%09%(upstream:track)' refs/heads)
+branch_records=$(git for-each-ref --format='%(refname)%09remote=%(upstream:remotename)%09track=%(upstream:track)%09upstream=%(upstream)' refs/heads)
 found=0
 
-while IFS=$'\t' read -r ref upstream_remote upstream_state; do
-    [[ $upstream_remote == "$remote" && $upstream_state == '[gone]' ]] || continue
+while IFS=$'\t' read -r ref remote_field state_field upstream_field; do
+    upstream_remote=${remote_field#remote=}
+    upstream_state=${state_field#track=}
+    upstream_ref=${upstream_field#upstream=}
     branch=${ref#refs/heads/}
+
+    if [[ $upstream_remote == "$remote" && $upstream_state == '[gone]' ]]; then
+        had_upstream=1
+    elif [[ -z $upstream_ref ]] && (( gitlab_remote )); then
+        had_upstream=0
+        if git show-ref --verify --quiet "refs/remotes/$remote/$branch"; then
+            continue
+        fi
+    else
+        continue
+    fi
 
     if [[ $branch == "$current_branch" ]]; then
         printf 'Keeping %s: currently checked out.\n' "$branch"
@@ -59,12 +101,14 @@ while IFS=$'\t' read -r ref upstream_remote upstream_state; do
     fi
 
     merged=0
-    if git merge-base --is-ancestor "$ref" "$default_ref"; then
-        merged=1
-    else
-        status=$?
-        if (( status != 1 )); then
-            exit "$status"
+    if (( had_upstream )); then
+        if git merge-base --is-ancestor "$ref" "$default_ref"; then
+            merged=1
+        else
+            status=$?
+            if (( status != 1 )); then
+                exit "$status"
+            fi
         fi
     fi
 
@@ -74,18 +118,25 @@ while IFS=$'\t' read -r ref upstream_remote upstream_state; do
             exit 1
         fi
         branch_tip=$(git rev-parse "$ref")
-        if matched_mrs=$(glab mr list --merged --source-branch "$branch" --target-branch "$default_branch" --per-page 100 --output json --jq ".[] | select(.sha == \"$branch_tip\") | .iid"); then
-            if [[ -n $matched_mrs ]]; then
-                merged=1
-            fi
+        if gitlab_merge_contains_tip "$branch" "$branch_tip"; then
+            merged=1
         else
-            printf 'Keeping %s: GitLab merge request lookup failed.\n' "$branch" >&2
-            exit 1
+            status=$?
+            if (( status != 1 )); then
+                printf 'Keeping %s: GitLab merge request lookup failed.\n' "$branch" >&2
+                exit 1
+            fi
         fi
     fi
 
     if (( ! merged )); then
         printf 'Keeping %s: not verified as merged into %s.\n' "$branch" "$default_ref"
+        continue
+    fi
+
+    remote_branch=$(git ls-remote --heads "$remote" "refs/heads/$branch") || exit 1
+    if [[ -n $remote_branch ]]; then
+        printf 'Keeping %s: branch still exists on %s.\n' "$branch" "$remote"
         continue
     fi
 
