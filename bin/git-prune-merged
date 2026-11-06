@@ -29,15 +29,21 @@ esac
 
 git fetch --prune "$remote"
 
-default_ref=$(git symbolic-ref -q "refs/remotes/$remote/HEAD") || {
-    printf 'Cannot determine the default branch for %s. Run: git remote set-head %s -a\n' "$remote" "$remote" >&2
+head_info=$(git ls-remote --symref "$remote" HEAD) || {
+    printf 'Cannot query the default branch for %s.\n' "$remote" >&2
     exit 1
 }
+read -r marker remote_head head_name <<< "${head_info%%$'\n'*}"
+if [[ $marker != ref: || $remote_head != refs/heads/* || $head_name != HEAD ]]; then
+    printf 'Cannot determine the default branch for %s.\n' "$remote" >&2
+    exit 1
+fi
+default_branch=${remote_head#refs/heads/}
+default_ref="refs/remotes/$remote/$default_branch"
 if ! git show-ref --verify --quiet "$default_ref"; then
     printf 'Remote default branch %s is unavailable.\n' "$default_ref" >&2
     exit 1
 fi
-default_branch=${default_ref#refs/remotes/$remote/}
 
 current_branch=$(git symbolic-ref -q --short HEAD || true)
 branch_records=$(git for-each-ref --format='%(refname)%09%(upstream:remotename)%09%(upstream:track)' refs/heads)
