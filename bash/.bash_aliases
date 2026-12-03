@@ -11,11 +11,15 @@ alias mongosh-prod-ht='mongosh "mongodb+srv://ht-ncs.1wgmb.mongodb.net/"  --user
 
 # gcloud GKE get-credentials: ALIAS  CLUSTER / REGION
 alias kube-eu-prod='gcloud container clusters get-credentials "eu-prod-gke-cluster" --location "europe-west1" --project gstore-production'
-alias kube-us-prod='gcloud container clusters get-credentials "kalama-gke-cluster" --location "us-central1" --project gstore-production'
+alias kube-us-prod='gcloud container clusters get-credentials "kalama-prod-gke-cluster" --location "us-central1" --project gstore-production'
 alias kube-eu-dev='gcloud container clusters get-credentials "kalama-dev-gke-eu-cluster" --location "europe-west1" --project gstore-development'
 alias kube-us-dev='gcloud container clusters get-credentials "kalama-dev-gke-cluster" --location "us-central1" --project gstore-development'
 alias kube-eu-nonprod='gcloud container clusters get-credentials "eu-west1-non-prod" --location "europe-west1" --project gstore-development'
 alias kube-us-nonprod='gcloud container clusters get-credentials "us-central1-non-prod" --location "us-central1" --project gstore-development'
+alias kube-us-qa='gcloud container clusters get-credentials "kalama-qa-gke-cluster" --location "us-central1" --project gstore-development'
+alias kube-eu-qa='gcloud container clusters get-credentials "kalama-qa-gke-eu-cluster" --location "europe-west1" --project gstore-development'
+
+alias gcloud-auth='gcloud auth print-access-token >/dev/null'
 alias casstunnelstage="ssh -A -L 9042:10.0.11.98:9042 -L 9160:10.0.11.98:9160 -L 9142:10.0.11.98:9142 ec2-3-223-136-203.compute-1.amazonaws.com"
 # homebrew vim on macOS only; this file is shared with linux
 [[ -x /opt/homebrew/bin/vim ]] && alias vi="/opt/homebrew/bin/vim"
@@ -25,6 +29,7 @@ alias pivnc="echo 'be sure to port forward with pivnc-forward'; open vnc://10.18
 alias k8sproxy="kubectl run --restart=Never --image=alpine/socat temp-paul -- -d -d tcp-listen:5432,fork,reuseaddr tcp-connect:172.20.64.93:5432"
 alias activate-nvm=". $NVM_DIR/nvm.sh"
 alias git-gone="git branch -vv | grep \": gone]\" | awk '{ print $1 }' | xargs -n 1 git branch -D"
+alias claude-work='CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude'
 
 #####
 alias set-cdn-key-qa='export FLOORPLAN_API_KEY=$(gcloud secrets versions access latest --secret floorplan-map-development-api-keys --project gstore-development)'
